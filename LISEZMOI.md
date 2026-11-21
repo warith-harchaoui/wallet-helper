@@ -10,6 +10,8 @@
 
 Ne jamais relancer deux fois le même appel coûteux. wallet-helper est une mémoïsation persistante pour les appels coûteux (une requête d'API payante, un modèle lent, n'importe quelle fonction lourde) : un appel identique est servi depuis un stockage local au lieu d'être relancé, y compris après un redémarrage. Quand deux appels identiques démarrent en même temps, ils fusionnent : le second attend le résultat du premier et le réutilise au lieu de tourner en parallèle (single-flight).
 
+Laissez une [⭐️](https://github.com/warith-harchaoui/wallet-helper) sur GitHub si mon aide le mérite.
+
 Par [Warith HARCHAOUI](https://linkedin.com/in/warith-harchaoui)
 
 ## Documentation

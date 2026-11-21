@@ -34,7 +34,10 @@ def _open_ledger(directory: str | None, sqlite: str | None) -> LedgerLike:
     return SqliteLedger(sqlite) if sqlite else Ledger(directory)
 
 
-@click.group(context_settings={"help_option_names": ["-h", "--help"]})
+@click.group(
+    context_settings={"help_option_names": ["-h", "--help"]},
+    epilog="⭐️ on GitHub: https://github.com/warith-harchaoui/wallet-helper",
+)
 # ``-V`` beside ``--version``, as the argparse door offered.
 @click.version_option(__version__, "-V", "--version", prog_name="wallet-helper")
 @click.option(
