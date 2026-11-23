@@ -29,12 +29,14 @@ Warith HARCHAOUI, https://linkedin.com/in/warith-harchaoui
 from __future__ import annotations
 
 import json
+import logging
 import urllib.error
 import urllib.parse
 import urllib.request
-from typing import Any, Callable
+from collections.abc import Callable
+from typing import Any
 
-import os_helper as osh
+logger = logging.getLogger(__name__)
 
 # Signature of a transport: (method, path, body_or_None) -> parsed_json_or_None.
 Transport = Callable[[str, str, "dict | None"], "dict | None"]
@@ -95,7 +97,7 @@ class RemoteLedger:
         except urllib.error.HTTPError as exc:
             if exc.code == 404:
                 return None
-            osh.error(f"wallet-helper server error on {method} {path}: {exc}")
+            logger.error(f"wallet-helper server error on {method} {path}: {exc}")
             raise
 
     # --- Claim protocol (this is what Wallet uses for cross-process dedup) -----

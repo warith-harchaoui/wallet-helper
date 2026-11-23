@@ -42,14 +42,16 @@ from __future__ import annotations
 
 import asyncio
 import inspect
+import logging
 import threading
 import time
+from collections.abc import Awaitable, Callable
 from functools import wraps
-from typing import Any, Awaitable, Callable
-
-import os_helper as osh
+from typing import Any
 
 from wallet_helper.ledger import Ledger, LedgerLike, is_fresh, make_key
+
+logger = logging.getLogger(__name__)
 
 
 class AlreadyPaid(RuntimeError):
@@ -291,7 +293,7 @@ class Wallet:
             try:
                 self._compute_local(key, fn, ttl)
             except Exception as exc:  # a background failure must not crash anyone
-                osh.warning(f"background refresh for {key} failed: {exc}")
+                logger.warning(f"background refresh for {key} failed: {exc}")
 
         threading.Thread(target=_run, daemon=True).start()
 
@@ -397,7 +399,7 @@ class Wallet:
         try:
             await self._acompute_local(key, fn, ttl)
         except Exception as exc:
-            osh.warning(f"background refresh for {key} failed: {exc}")
+            logger.warning(f"background refresh for {key} failed: {exc}")
 
     async def _acall_via_claim(self, key: str, fn: Callable[[], Awaitable[Any]], ttl: float | None) -> tuple[Any, bool]:
         """Cross-process async path: claim, await if leader, else poll for the result."""

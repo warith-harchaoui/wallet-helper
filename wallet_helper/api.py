@@ -35,9 +35,8 @@ Warith HARCHAOUI, https://linkedin.com/in/warith-harchaoui
 from __future__ import annotations
 
 import asyncio
+import logging
 from typing import Any
-
-import os_helper as osh
 
 try:
     from fastapi import FastAPI, HTTPException
@@ -50,6 +49,8 @@ except ModuleNotFoundError as exc:  # pragma: no cover - only hit without fastap
 from wallet_helper import __version__
 from wallet_helper.ledger import make_key
 from wallet_helper.sqlite_ledger import SqliteLedger
+
+logger = logging.getLogger(__name__)
 
 
 class Ref(BaseModel):
@@ -133,7 +134,7 @@ def create_app(ledger: SqliteLedger | None = None) -> FastAPI:
         The configured application.
     """
     store = ledger if ledger is not None else SqliteLedger()
-    osh.info(f"wallet-helper server backed by {store.location}")
+    logger.info(f"wallet-helper server backed by {store.location}")
     app = FastAPI(title="wallet-helper", version=__version__)
 
     @app.get("/health")
@@ -205,14 +206,14 @@ def create_app(ledger: SqliteLedger | None = None) -> FastAPI:
     def clear(req: ClearRequest) -> dict:
         """Delete cached results, all of them or one namespace."""
         store.clear(req.namespace)
-        osh.info(f"cleared {'all' if req.namespace is None else req.namespace} on {store.location}")
+        logger.info(f"cleared {'all' if req.namespace is None else req.namespace} on {store.location}")
         return {"cleared": True}
 
     @app.post("/evict")
     def evict(req: EvictRequest) -> dict:
         """Prune the store by age and/or a size cap; report how many were removed."""
         removed = store.evict(max_entries=req.max_entries, older_than=req.older_than)
-        osh.info(f"evicted {removed} entries from {store.location}")
+        logger.info(f"evicted {removed} entries from {store.location}")
         return {"removed": removed}
 
     return app

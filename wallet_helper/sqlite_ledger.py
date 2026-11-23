@@ -21,17 +21,19 @@ Warith HARCHAOUI, https://linkedin.com/in/warith-harchaoui
 from __future__ import annotations
 
 import json
+import logging
 import sqlite3
 import threading
 import time
 import uuid
+from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Iterator
-
-import os_helper as osh
+from typing import Any
 
 from wallet_helper.ledger import _DEFAULT_DIR
+
+logger = logging.getLogger(__name__)
 
 
 def _namespace_like(namespace: str) -> str:
@@ -443,7 +445,7 @@ class SqliteLedger:
                 try:
                     self.extend(key, token)
                 except Exception as exc:
-                    osh.warning(f"heartbeat for {key} missed a renewal: {exc}")
+                    logger.warning(f"heartbeat for {key} missed a renewal: {exc}")
 
         thread = threading.Thread(target=_renew, daemon=True)
         thread.start()
