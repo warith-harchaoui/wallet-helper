@@ -1,6 +1,6 @@
 """Smoke test for the MCP surface (`wallet_helper.mcp`).
 
-Gated on the ``mcp`` extra (FastAPI + fastapi-mcp). Importing `wallet_helper.mcp`
+Gated on the ``mcp`` extra (FastAPI + fastmcp). Importing `wallet_helper.mcp`
 mounts an MCP endpoint onto the FastAPI app; we check the endpoint is wired
 and that the HTTP API keeps serving alongside it. Skips cleanly when the
 extra isn't installed, so the default suite is unaffected.
@@ -15,7 +15,7 @@ from __future__ import annotations
 import pytest
 
 pytest.importorskip("fastapi")
-pytest.importorskip("fastapi_mcp")
+pytest.importorskip("fastmcp")
 starlette_testclient = pytest.importorskip("starlette.testclient")
 
 from wallet_helper import mcp as mcp_module  # noqa: E402  (import mounts MCP on the app)

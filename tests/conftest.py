@@ -22,7 +22,7 @@ import importlib.util
 # stopped being optional, so the module has no guard left to mirror.
 _OPTIONAL = [
     ("wallet_helper/api.py", "fastapi"),
-    ("wallet_helper/mcp.py", "fastapi_mcp"),
+    ("wallet_helper/mcp.py", "fastmcp"),
 ]
 
 collect_ignore = [path for path, dep in _OPTIONAL if importlib.util.find_spec(dep) is None]

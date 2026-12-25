@@ -4,11 +4,11 @@ A thin adapter that exposes the FastAPI app from :mod:`wallet_helper.api` as MCP
 tools, so any MCP-aware host (an agent runtime, an IDE integration, a custom
 shell) can call the centralized dedup server as first-class tools: claim, run,
 and submit a lease; check /stats; fetch a stored /result; clear or evict the
-store. Uses `fastapi-mcp`
-(https://github.com/tadata-org/fastapi_mcp): one wrapper publishes the whole
+store. Uses `fastmcp`
+(https://github.com/tadata-org/fastmcp): one wrapper publishes the whole
 existing HTTP surface, so the routes are never duplicated.
 
-Install the extra to pull in ``fastapi-mcp``::
+Install the extra to pull in ``fastmcp``::
 
     pip install "wallet-helper[mcp]"
 
@@ -24,8 +24,10 @@ Warith HARCHAOUI, https://linkedin.com/in/warith-harchaoui
 
 from __future__ import annotations
 
+from contextlib import asynccontextmanager
+
 try:
-    from fastapi_mcp import FastApiMCP
+    from fastmcp import FastMCP
 except ModuleNotFoundError as exc:  # pragma: no cover - only hit without the extra
     raise SystemExit(
         "The MCP surface needs the optional 'mcp' extra. Install it with\n  pip install 'wallet-helper[mcp]'"
@@ -36,10 +38,10 @@ from wallet_helper.api import app
 
 # Publish the HTTP endpoints (claim / submit / release / extend / result /
 # stats / clear / evict) as MCP tools.
-mcp = FastApiMCP(
-    app,
+mcp = FastMCP.from_fastapi(
+    app=app,
     name="wallet-helper",
-    description=(
+    instructions=(
         "wallet-helper MCP tools: persistent, content-addressed memoization "
         "for expensive calls, with single-flight so concurrent identical "
         "calls collapse into one. Claim a lease, submit or fetch a result, "
@@ -47,12 +49,20 @@ mcp = FastApiMCP(
         "machine (or a shared server you point every client at)."
     ),
 )
-# Newer fastapi-mcp splits mount() into transport-specific mount_http(); fall back to
-# the legacy mount() so a range of fastapi-mcp versions keeps working.
-if hasattr(mcp, "mount_http"):
-    mcp.mount_http()
-else:  # pragma: no cover - legacy fastapi-mcp
-    mcp.mount()
+_mcp_app = mcp.http_app(path="/mcp", json_response=True)
+_orig_lifespan = app.router.lifespan_context
+
+
+@asynccontextmanager
+async def _mcp_lifespan(target_app):
+    async with _orig_lifespan(target_app):
+        async with _mcp_app.lifespan(target_app):
+            yield
+
+
+app.router.lifespan_context = _mcp_lifespan
+for _route in _mcp_app.routes:
+    app.router.routes.append(_route)
 
 
 def main(argv: list[str] | None = None) -> None:
