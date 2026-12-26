@@ -27,22 +27,6 @@ A heavy call is a problem you do not want to pay for twice. Two things cause a d
 
 It is content-addressed, so a renamed input file still hits and two different inputs never collide. The default store is a folder of JSON files, easy to read and to delete. A SQLite backend adds a shared, concurrency-safe store and cross-process single-flight. A small HTTP server centralizes that dedup for many clients.
 
-## Status
-
-Battle-tested: 142 tests (doctests included), a green CI gate on every push, and semantic-versioned releases on PyPI (see the badges above). What ships today:
-
-- **library** with `Wallet` and the `@memoize` decorator (sync and `async def`), over a `Ledger` (JSON files), a `SqliteLedger` (one shared file), or a `RemoteLedger` (an HTTP server). In-process single-flight is built in.
-- **cross-process single-flight** through the SQLite backend or the server. Three mechanisms keep one execution honest across machines:
-  - a **fencing token** — a random, unique value handed out with each lease. A new leader taking over a stale lease gets a fresh one, so a late write carrying the old value no longer matches and is rejected, and a crashed or stalled leader cannot disrupt the new leader's lease;
-  - a **lease timeout**, so a dead leader never blocks waiters;
-  - a **heartbeat**, so a long job keeps its lease.
-
-  Duplicates coalesce as long as the leader finishes within its lease or keeps a heartbeat.
-- **time-to-live and eviction**: per-entry `ttl`, optional stale-while-revalidate, an `evict` policy by age or entry count, and an automatic size cap (`max_entries`).
-- **`wallet-helper`**: one command, with `stats`, `path`, `clear`, and `evict`, to inspect and prune the store.
-- **HTTP dedup server** (the `[api]` extra) plus `RemoteLedger`, so many clients on any host share one dedup point.
-- **MCP tools** (the `[mcp]` extra): the same HTTP dedup server exposed as MCP tools for any MCP-aware agent host, served by a second command, `wallet-helper-mcp`.
-
 ## How it works
 
 ![How wallet-helper works: the same expensive call, charged once](https://raw.githubusercontent.com/warith-harchaoui/wallet-helper/main/assets/diagrams/how-it-works.png)
@@ -80,7 +64,31 @@ The `[mcp]` extra adds a second command, `wallet-helper-mcp`, serving the HTTP A
 
 ## Quick start
 
-Memoize any function with one line. The result is stored on disk and reused on the next identical call, this run or next week:
+Memoize any function with one line. The result is stored on disk and reused on the next identical call, this run or next week. This block runs as is: three calls, two seconds spent once.
+
+```python
+import time
+
+from wallet_helper import memoize
+
+calls = 0
+
+
+@memoize
+def slow_square(n):
+    global calls
+    calls += 1
+    time.sleep(2)  # stands for a slow, billed API call
+    return n * n
+
+
+for _ in range(3):
+    slow_square(12)
+print(f"{calls} real call(s) for 3 calls")
+# 1 real call(s) for 3 calls
+```
+
+Run it a second time and it prints `0 real call(s)`: the store outlives the process. In real use the slow function is a paid call:
 
 ```python
 from wallet_helper import memoize
@@ -119,21 +127,6 @@ transcribe.cache_clear()  # forget this function's stored results
 ```
 
 Two calls, one of them served from the store: one entry, one hit, and one miss — the first call, which had to run.
-
-`entries` and `hits` describe what exists **now**. The lifetime tallies describe everything the store has **ever** done.
-
-The difference is not pedantry. `hits` is stored inside each record, so evicting or expiring an entry destroys the record of every call it ever saved. On a store with five entries and a hundred reuses each, `evict(max_entries=2)` took the reported total from 500 to 200 — sixty per cent of the saved calls gone, with nothing raised.
-
-Since eviction and TTL are this package's own features, a long-running cache under-reported its own value, and did so *more* the better it was housekeeping. `lifetime_hits` survives both.
-
-`lifetime_misses` is what makes the number mean something. A hit count alone
-cannot say whether a cache is earning its keep — 500 hits is excellent against
-520 calls and dismal against 50 000:
-
-```python
-info = transcribe.cache_info()
-rate = info["lifetime_hits"] / (info["lifetime_hits"] + info["lifetime_misses"])
-```
 
 Set a freshness window with `ttl` (seconds), and share one store across a fleet by pointing at a running server:
 
@@ -189,6 +182,39 @@ wallet-helper clear   # empty the store
 ```
 
 For a shared store and cross-process single-flight, use the SQLite backend or the HTTP server. See [EXAMPLES.md](https://github.com/warith-harchaoui/wallet-helper/blob/main/EXAMPLES.md).
+
+## Counters
+
+`cache_info()`, shown in the quick start, returns four counters. `entries` and `hits` describe what exists **now**. The lifetime tallies describe everything the store has **ever** done.
+
+The difference is not pedantry. `hits` is stored inside each record, so evicting or expiring an entry destroys the record of every call it ever saved. On a store with five entries and a hundred reuses each, `evict(max_entries=2)` took the reported total from 500 to 200 — sixty per cent of the saved calls gone, with nothing raised.
+
+Since eviction and TTL are this package's own features, a long-running cache under-reported its own value, and did so *more* the better it was housekeeping. `lifetime_hits` survives both.
+
+`lifetime_misses` is what makes the number mean something. A hit count alone
+cannot say whether a cache is earning its keep — 500 hits is excellent against
+520 calls and dismal against 50 000:
+
+```python
+info = transcribe.cache_info()
+rate = info["lifetime_hits"] / (info["lifetime_hits"] + info["lifetime_misses"])
+```
+
+## Status
+
+Battle-tested: 142 tests (doctests included), a green CI gate on every push, and semantic-versioned releases on PyPI (see the badges above). What ships today:
+
+- **library** with `Wallet` and the `@memoize` decorator (sync and `async def`), over a `Ledger` (JSON files), a `SqliteLedger` (one shared file), or a `RemoteLedger` (an HTTP server). In-process single-flight is built in.
+- **cross-process single-flight** through the SQLite backend or the server. Three mechanisms keep one execution honest across machines:
+  - a **fencing token** — a random, unique value handed out with each lease. A new leader taking over a stale lease gets a fresh one, so a late write carrying the old value no longer matches and is rejected, and a crashed or stalled leader cannot disrupt the new leader's lease;
+  - a **lease timeout**, so a dead leader never blocks waiters;
+  - a **heartbeat**, so a long job keeps its lease.
+
+  Duplicates coalesce as long as the leader finishes within its lease or keeps a heartbeat.
+- **time-to-live and eviction**: per-entry `ttl`, optional stale-while-revalidate, an `evict` policy by age or entry count, and an automatic size cap (`max_entries`).
+- **`wallet-helper`**: one command, with `stats`, `path`, `clear`, and `evict`, to inspect and prune the store.
+- **HTTP dedup server** (the `[api]` extra) plus `RemoteLedger`, so many clients on any host share one dedup point.
+- **MCP tools** (the `[mcp]` extra): the same HTTP dedup server exposed as MCP tools for any MCP-aware agent host, served by a second command, `wallet-helper-mcp`.
 
 ## Built on os-helper
 

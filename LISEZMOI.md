@@ -31,22 +31,6 @@ Un appel lourd, on ne veut pas le payer deux fois. Deux causes de double exécut
 
 C'est adressé par contenu : un fichier d'entrée renommé fait quand même mouche et deux entrées différentes n'entrent jamais en collision. Le stockage par défaut est un dossier de fichiers JSON, simple à lire et à supprimer. Un backend SQLite ajoute un stockage partagé et sûr en concurrence, plus le single-flight entre processus. Un petit serveur HTTP centralise cette déduplication pour plusieurs clients.
 
-## État
-
-Éprouvé en production : 142 tests (doctests compris), une barrière de CI (intégration continue) au vert à chaque push puis des versions publiées sur PyPI selon le versionnage sémantique (voir les badges ci-dessus). Ce qui est livré aujourd'hui :
-
-- **bibliothèque** avec `Wallet` et le décorateur `@memoize` (synchrone et `async def`), sur un `Ledger` (fichiers JSON), un `SqliteLedger` (un fichier partagé) ou un `RemoteLedger` (un serveur HTTP). Le single-flight en processus est intégré.
-- **single-flight entre processus** via le backend SQLite ou le serveur. Trois mécanismes garantissent une seule exécution entre machines :
-  - un **jeton de fencing** — une valeur aléatoire puis unique attribuée à chaque bail. Un nouveau leader qui reprend un bail périmé en reçoit une nouvelle, si bien qu'une écriture tardive portant l'ancienne ne correspond plus puis se voit rejetée ;
-  - un **délai de bail**, pour qu'un leader mort ne bloque jamais les attendants ;
-  - un **heartbeat**, pour qu'un travail long garde son bail.
-
-  Les doublons se fondent tant que le leader finit dans son bail ou maintient son heartbeat.
-- **durée de vie et éviction** : `ttl` par entrée, stale-while-revalidate optionnel, une politique `evict` par âge ou nombre d'entrées et un plafond automatique (`max_entries`).
-- **`wallet-helper`** : une seule commande, avec `stats`, `path`, `clear` et `evict`, pour inspecter et purger le stockage.
-- **serveur HTTP de déduplication** (l'extra `[api]`) plus `RemoteLedger`, pour que plusieurs clients sur n'importe quelle machine partagent un point de déduplication.
-- **outils MCP** (l'extra `[mcp]`) : le même serveur HTTP de déduplication exposé comme outils MCP pour tout hôte agentique compatible, servi par une seconde commande, `wallet-helper-mcp`.
-
 ## Comment ça marche
 
 ![Comment wallet-helper fonctionne : le même appel coûteux, facturé une seule fois](https://raw.githubusercontent.com/warith-harchaoui/wallet-helper/main/assets/diagrams/comment-ca-marche.png)
@@ -84,7 +68,31 @@ L'extra `[mcp]` ajoute une seconde commande, `wallet-helper-mcp`, qui sert l'API
 
 ## Prise en main rapide
 
-Mémoïsez n'importe quelle fonction en une ligne. Le résultat est stocké sur disque et réutilisé au prochain appel identique, cette exécution ou la semaine prochaine :
+Mémoïsez n'importe quelle fonction en une ligne. Le résultat est stocké sur disque et réutilisé au prochain appel identique, cette exécution ou la semaine prochaine. Ce bloc tourne tel quel : trois appels, deux secondes dépensées une seule fois.
+
+```python
+import time
+
+from wallet_helper import memoize
+
+calls = 0
+
+
+@memoize
+def slow_square(n):
+    global calls
+    calls += 1
+    time.sleep(2)  # tient lieu d'un appel d'API lent et facturé
+    return n * n
+
+
+for _ in range(3):
+    slow_square(12)
+print(f"{calls} real call(s) for 3 calls")
+# 1 real call(s) for 3 calls
+```
+
+Lancé une seconde fois, il affiche `0 real call(s)` : le magasin survit au processus. En usage réel, la fonction lente est un appel payant :
 
 ```python
 from wallet_helper import memoize
@@ -123,21 +131,6 @@ transcribe.cache_clear()  # oublier les résultats stockés de cette fonction
 ```
 
 Deux appels dont un servi depuis le stockage : une entrée, une touche puis un raté — le premier appel, qui a bien dû s'exécuter.
-
-`entries` puis `hits` décrivent ce qui existe **maintenant**. Les compteurs à vie décrivent tout ce que le magasin a **jamais** fait.
-
-La distinction n'est pas de la pédanterie. `hits` est stocké *dans* chaque enregistrement, donc évincer ou expirer une entrée détruit la trace de chaque appel qu'elle a économisé. Sur un magasin de cinq entrées réutilisées cent fois chacune, `evict(max_entries=2)` a fait passer le total rapporté de 500 à 200 — soixante pour cent des appels économisés, disparus, sans que rien ne lève.
-
-L'éviction puis le TTL étant des fonctionnalités de ce paquet, un cache de longue durée sous-estimait sa propre valeur — d'autant plus qu'il faisait bien son ménage. `lifetime_hits` survit aux deux.
-
-`lifetime_misses` est ce qui donne un sens au nombre. Un compte de touches seul
-ne dit pas si un cache est rentable — 500 touches, c'est excellent sur 520
-appels puis médiocre sur 50 000 :
-
-```python
-info = transcribe.cache_info()
-taux = info["lifetime_hits"] / (info["lifetime_hits"] + info["lifetime_misses"])
-```
 
 Fixez une fenêtre de fraîcheur avec `ttl` (secondes) et partagez un stockage sur tout un parc en pointant vers un serveur :
 
@@ -193,6 +186,39 @@ wallet-helper clear   # vider le stockage
 ```
 
 Pour un stockage partagé et le single-flight entre processus, utilisez le backend SQLite ou le serveur HTTP. Voir [EXEMPLES.md](https://github.com/warith-harchaoui/wallet-helper/blob/main/EXEMPLES.md).
+
+## Compteurs
+
+`cache_info()`, vu dans la prise en main, renvoie quatre compteurs. `entries` puis `hits` décrivent ce qui existe **maintenant**. Les compteurs à vie décrivent tout ce que le magasin a **jamais** fait.
+
+La distinction n'est pas de la pédanterie. `hits` est stocké *dans* chaque enregistrement, donc évincer ou expirer une entrée détruit la trace de chaque appel qu'elle a économisé. Sur un magasin de cinq entrées réutilisées cent fois chacune, `evict(max_entries=2)` a fait passer le total rapporté de 500 à 200 — soixante pour cent des appels économisés, disparus, sans que rien ne lève.
+
+L'éviction puis le TTL étant des fonctionnalités de ce paquet, un cache de longue durée sous-estimait sa propre valeur — d'autant plus qu'il faisait bien son ménage. `lifetime_hits` survit aux deux.
+
+`lifetime_misses` est ce qui donne un sens au nombre. Un compte de touches seul
+ne dit pas si un cache est rentable — 500 touches, c'est excellent sur 520
+appels puis médiocre sur 50 000 :
+
+```python
+info = transcribe.cache_info()
+taux = info["lifetime_hits"] / (info["lifetime_hits"] + info["lifetime_misses"])
+```
+
+## État
+
+Éprouvé en production : 142 tests (doctests compris), une barrière de CI (intégration continue) au vert à chaque push puis des versions publiées sur PyPI selon le versionnage sémantique (voir les badges ci-dessus). Ce qui est livré aujourd'hui :
+
+- **bibliothèque** avec `Wallet` et le décorateur `@memoize` (synchrone et `async def`), sur un `Ledger` (fichiers JSON), un `SqliteLedger` (un fichier partagé) ou un `RemoteLedger` (un serveur HTTP). Le single-flight en processus est intégré.
+- **single-flight entre processus** via le backend SQLite ou le serveur. Trois mécanismes garantissent une seule exécution entre machines :
+  - un **jeton de fencing** — une valeur aléatoire puis unique attribuée à chaque bail. Un nouveau leader qui reprend un bail périmé en reçoit une nouvelle, si bien qu'une écriture tardive portant l'ancienne ne correspond plus puis se voit rejetée ;
+  - un **délai de bail**, pour qu'un leader mort ne bloque jamais les attendants ;
+  - un **heartbeat**, pour qu'un travail long garde son bail.
+
+  Les doublons se fondent tant que le leader finit dans son bail ou maintient son heartbeat.
+- **durée de vie et éviction** : `ttl` par entrée, stale-while-revalidate optionnel, une politique `evict` par âge ou nombre d'entrées et un plafond automatique (`max_entries`).
+- **`wallet-helper`** : une seule commande, avec `stats`, `path`, `clear` et `evict`, pour inspecter et purger le stockage.
+- **serveur HTTP de déduplication** (l'extra `[api]`) plus `RemoteLedger`, pour que plusieurs clients sur n'importe quelle machine partagent un point de déduplication.
+- **outils MCP** (l'extra `[mcp]`) : le même serveur HTTP de déduplication exposé comme outils MCP pour tout hôte agentique compatible, servi par une seconde commande, `wallet-helper-mcp`.
 
 ## Construit sur os-helper
 
