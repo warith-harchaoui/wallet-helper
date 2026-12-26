@@ -22,9 +22,8 @@ Warith HARCHAOUI, https://linkedin.com/in/warith-harchaoui
 
 from __future__ import annotations
 
-import sys
-
 import click
+import os_helper as osh
 
 from wallet_helper import __version__
 from wallet_helper.ledger import Ledger, LedgerLike
@@ -93,19 +92,6 @@ def evict(ledger: LedgerLike, max_entries: int | None, older_than: float | None)
     click.echo(f"evicted {removed} entries from {ledger.location}")
 
 
-def _console_never_refuses_a_character() -> None:
-    """Print ``?`` for a character the console cannot encode, instead of crashing.
-
-    Redirected on Windows (``--help > help.txt``, a CI log), stdout takes the
-    legacy code page, cp1252, which has neither ⭐️ nor →: the last line of the
-    help killed the command. ``errors="replace"`` leaves every other character
-    as it is.
-    """
-    for stream in (sys.stdout, sys.stderr):
-        if hasattr(stream, "reconfigure"):
-            stream.reconfigure(errors="replace")
-
-
 def main(argv: list[str] | None = None) -> int:
     """Entry point for the ``wallet-helper`` console script.
 
@@ -119,7 +105,7 @@ def main(argv: list[str] | None = None) -> int:
     int
         Process exit code (``0`` on success).
     """
-    _console_never_refuses_a_character()
+    osh.console_never_refuses_a_character()
     # standalone_mode=False lets click return instead of calling sys.exit, so the
     # function is unit-testable and composes as a normal callable -- but it also
     # disables click's OWN exception handling, so without the try/except below
