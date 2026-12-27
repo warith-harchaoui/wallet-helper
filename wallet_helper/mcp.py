@@ -5,7 +5,7 @@ tools, so any MCP-aware host (an agent runtime, an IDE integration, a custom
 shell) can call the centralized dedup server as first-class tools: claim, run,
 and submit a lease; check /stats; fetch a stored /result; clear or evict the
 store. Uses `fastmcp`
-(https://github.com/tadata-org/fastmcp): one wrapper publishes the whole
+(https://github.com/PrefectHQ/fastmcp): one wrapper publishes the whole
 existing HTTP surface, so the routes are never duplicated.
 
 Install the extra to pull in ``fastmcp``::
