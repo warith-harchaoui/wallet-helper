@@ -45,7 +45,8 @@ import inspect
 import logging
 import threading
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
+from contextlib import asynccontextmanager, contextmanager
 from functools import wraps
 from typing import Any
 
@@ -110,6 +111,15 @@ def _payload_from_args(fn: Callable, args: tuple, kwargs: dict, ignore: tuple[st
         return {"args": args, "kwargs": kwargs}
 
 
+def _accepts(fn: Callable, name: str) -> bool:
+    """Tell whether ``fn`` takes a parameter called ``name`` (or ``**kwargs``)."""
+    try:
+        params = inspect.signature(fn).parameters.values()
+    except (TypeError, ValueError):
+        return False
+    return any(p.name == name or p.kind is inspect.Parameter.VAR_KEYWORD for p in params)
+
+
 class Wallet:
     """A ledger plus single-flight around heavy calls.
 
@@ -125,11 +135,27 @@ class Wallet:
     poll_interval : float, optional
         How often a waiter re-checks a claim-based backend while another caller
         computes a key. Defaults to 0.05 s.
+    lease_seconds : float, optional
+        How long a claim-based backend honours the lease of the caller that
+        computes a key. While ``fn`` runs, that caller renews its lease every
+        third of this duration, so a call longer than the lease is never taken
+        over and paid a second time. A crashed caller stops renewing, so its
+        key is free again after at most ``lease_seconds``. Defaults to 300 s.
     """
 
-    def __init__(self, ledger: LedgerLike | None = None, poll_interval: float = 0.05) -> None:
+    def __init__(
+        self, ledger: LedgerLike | None = None, poll_interval: float = 0.05, *, lease_seconds: float = 300.0
+    ) -> None:
+        if lease_seconds <= 0:
+            raise ValueError(f"lease_seconds must be positive, not {lease_seconds!r}")
         self.ledger: LedgerLike = ledger if ledger is not None else Ledger()
         self._poll_interval = poll_interval
+        self._lease_seconds = lease_seconds
+        # A third-party claim backend written as ``claim(key)`` keeps working:
+        # it gets its own default lease, which the renewal below still extends.
+        claim = getattr(self.ledger, "claim", None)
+        self._claim_takes_lease = claim is not None and _accepts(claim, "lease_seconds")
+        self._warned_no_extend = False
         # In-process single-flight registry (used for the default Ledger): key ->
         # Event the leader sets when done, so concurrent callers wait, not run.
         self._inflight: dict[str, threading.Event] = {}
@@ -300,14 +326,15 @@ class Wallet:
     def _call_via_claim(self, key: str, fn: Callable[[], Any], ttl: float | None) -> tuple[Any, bool]:
         """Cross-process path: claim the key, compute if leader, else wait for it."""
         while True:
-            outcome = self.ledger.claim(key)
+            outcome = self._claim(key)
             status = outcome["status"]
             if status == "hit":
                 return outcome["result"], True
             if status == "leased":
                 token = outcome.get("token")  # fencing token: guards submit/release
                 try:
-                    result = fn()
+                    with self._keep_claim(key, token):
+                        result = fn()
                 except BaseException:
                     self.ledger.release(key, token)  # let a waiter take over on failure
                     raise
@@ -315,6 +342,85 @@ class Wallet:
                 return result, False
             # pending: another caller is computing it; wait and try again.
             time.sleep(self._poll_interval)
+
+    def _claim(self, key: str) -> dict:
+        if self._claim_takes_lease:
+            return self.ledger.claim(key, lease_seconds=self._lease_seconds)
+        return self.ledger.claim(key)
+
+    def _extender(self) -> Callable[[str, str | None], bool] | None:
+        """Return the backend's ``extend``, or ``None`` (logged once) when it has none."""
+        extend = getattr(self.ledger, "extend", None)
+        if extend is None and not self._warned_no_extend:
+            self._warned_no_extend = True
+            logger.warning(
+                f"{type(self.ledger).__name__} has claim() but no extend(): a call longer than "
+                "its lease can be claimed by a second caller and run twice"
+            )
+        return extend
+
+    def _renewed(self, key: str, extended: bool) -> None:
+        if not extended:
+            logger.warning(f"lease on {key} was lost before the call finished; another caller may run it")
+
+    @contextmanager
+    def _keep_claim(self, key: str, token: str | None) -> Iterator[None]:
+        """Renew ``key``'s lease every third of ``lease_seconds`` while the block runs.
+
+        The renewal thread is stopped then joined on every exit (return, raise,
+        ``KeyboardInterrupt``), so none outlives the call. A failed renewal is
+        logged as one missed beat; the next one still runs.
+        """
+        extend = self._extender()
+        if extend is None:
+            yield
+            return
+        interval = self._lease_seconds / 3
+        stop = threading.Event()
+
+        def _renew() -> None:
+            # wait() returns True only once stopped, so this never spins.
+            while not stop.wait(interval):
+                try:
+                    self._renewed(key, extend(key, token))
+                except Exception as exc:
+                    logger.warning(f"lease renewal for {key} missed a beat: {exc}")
+
+        thread = threading.Thread(target=_renew, name=f"wallet-helper-lease-{key[:16]}", daemon=True)
+        thread.start()
+        try:
+            yield
+        finally:
+            stop.set()
+            # No timeout: the thread exits right after the renewal in flight, if
+            # any, returns. RemoteLedger bounds that renewal with its own timeout.
+            thread.join()
+
+    @asynccontextmanager
+    async def _akeep_claim(self, key: str, token: str | None) -> AsyncIterator[None]:
+        """Async twin of :meth:`_keep_claim`: a task renews the lease while the block runs."""
+        extend = self._extender()
+        if extend is None:
+            yield
+            return
+        interval = self._lease_seconds / 3
+
+        async def _renew() -> None:
+            while True:
+                await asyncio.sleep(interval)
+                try:
+                    self._renewed(key, await asyncio.to_thread(extend, key, token))
+                except Exception as exc:
+                    logger.warning(f"lease renewal for {key} missed a beat: {exc}")
+
+        task = asyncio.create_task(_renew())
+        try:
+            yield
+        finally:
+            task.cancel()
+            # gather() collects the renewal's own CancelledError, while a
+            # cancellation of the caller during this wait still propagates.
+            await asyncio.gather(task, return_exceptions=True)
 
     async def acall(
         self,
@@ -404,14 +510,15 @@ class Wallet:
     async def _acall_via_claim(self, key: str, fn: Callable[[], Awaitable[Any]], ttl: float | None) -> tuple[Any, bool]:
         """Cross-process async path: claim, await if leader, else poll for the result."""
         while True:
-            outcome = await asyncio.to_thread(self.ledger.claim, key)
+            outcome = await asyncio.to_thread(self._claim, key)
             status = outcome["status"]
             if status == "hit":
                 return outcome["result"], True
             if status == "leased":
                 token = outcome.get("token")
                 try:
-                    result = await fn()
+                    async with self._akeep_claim(key, token):
+                        result = await fn()
                 except BaseException:
                     await asyncio.to_thread(self.ledger.release, key, token)
                     raise

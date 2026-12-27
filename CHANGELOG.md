@@ -12,6 +12,10 @@ semantic versioning.
 - **The Windows console fix comes from os-helper.** The cp1252 fix of the previous release now calls os-helper's `console_never_refuses_a_character()` in place of a local copy of that function. os-helper 4.3.0 is the new minimum.
 - **The MCP (Model Context Protocol) surface runs on FastMCP.** Installing the `[mcp]` extra now pulls `fastmcp` in place of `fastapi-mcp` and its `mcp<2` cap, which clashed with every package needing version 2 of the `mcp` library. Python 3.11 and later get fastmcp 4, built on `mcp` 2.x, while Python 3.10 gets fastmcp 3, which stays on `mcp` 1.x. Every HTTP route is published as a tool at the same `/mcp` path, as before.
 
+### Fixed
+
+- **A memoized call longer than its lease is paid once.** On `SqliteLedger` or `RemoteLedger`, the caller computing a key held a 300-second lease and never renewed it, so a transcription running past five minutes went to the next waiter, who ran it a second time. `Wallet` now renews the lease every third of `lease_seconds` (a new keyword, 300 s by default) while the call runs. Renewal stops when the call returns, raises or is cancelled. Before the fix, a test with a lease of 0.3 s paid twice.
+
 ## [1.5.1] - 2026-12-07
 
 ### Fixed
