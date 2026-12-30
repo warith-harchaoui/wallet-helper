@@ -8,7 +8,11 @@ semantic versioning.
 
 ### Changed
 
-- **The package is mypy clean, gated by both the pre-push hook and CI.** The target is Python 3.10, the floor of `requires-python`. The 16 findings were typing gaps only, with no change to any computed amount or guard decision. The claim methods of a cross-process backend now have their own protocol in `guard.py`. `RemoteLedger` raises a clear `RuntimeError` when the server answers 404 on `claim`, `submit` or `stats`, where it used to return `None` and fail later with a `TypeError`. `SqliteLedger.submit` is annotated as returning `dict | None`, which is what it already did. `mypy>=1.10` joins the dev extra.
+- **The package is mypy clean, gated by both the pre-push hook and CI.** The target is Python 3.10, the floor of `requires-python`. No computed amount or guard decision changes. The claim methods of a cross-process backend now have their own protocol in `guard.py`. `mypy>=1.10` joins the dev extra.
+
+### Fixed
+
+- **`RemoteLedger` raises on a 404 from `claim`, `submit` or `stats`.** These calls returned `None`, so `Wallet` crashed later with a `TypeError` on `outcome["status"]`, far from the cause. The `RuntimeError` now names the route. A 404 on a lookup still means "not stored yet".
 
 ## [1.6.0] - 2026-12-29
 
