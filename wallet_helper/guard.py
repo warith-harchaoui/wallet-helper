@@ -48,11 +48,21 @@ import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from contextlib import asynccontextmanager, contextmanager
 from functools import wraps
-from typing import Any
+from typing import Any, Protocol, cast
 
 from wallet_helper.ledger import Ledger, LedgerLike, is_fresh, make_key
 
 logger = logging.getLogger(__name__)
+
+
+class _ClaimLedger(Protocol):
+    """The claim surface a cross-process backend adds on top of ``LedgerLike``."""
+
+    def claim(self, key: str, lease_seconds: float = ...) -> dict: ...
+
+    def submit(self, key: str, result: Any, *, token: str | None = ..., ttl: float | None = ...) -> Any: ...
+
+    def release(self, key: str, token: str | None = ...) -> None: ...
 
 
 class AlreadyPaid(RuntimeError):
@@ -291,6 +301,8 @@ class Wallet:
 
             if not is_leader:
                 # A follower: wait for the leader, then reuse its stored result.
+                if event is None:
+                    raise RuntimeError("single-flight follower without a leader event")
                 event.wait()
                 record = self.ledger.get_record(key)
                 if record is not None and is_fresh(record):
@@ -300,6 +312,8 @@ class Wallet:
                 continue
 
             # We are the leader: do the real work exactly once.
+            if event is None:
+                raise RuntimeError("single-flight leader without an event")
             try:
                 result = fn()  # if this raises, we store nothing and re-raise
                 self.ledger.put(key, result, ttl=ttl)
@@ -336,17 +350,18 @@ class Wallet:
                     with self._keep_claim(key, token):
                         result = fn()
                 except BaseException:
-                    self.ledger.release(key, token)  # let a waiter take over on failure
+                    cast("_ClaimLedger", self.ledger).release(key, token)  # let a waiter take over on failure
                     raise
-                self.ledger.submit(key, result, token=token, ttl=ttl)
+                cast("_ClaimLedger", self.ledger).submit(key, result, token=token, ttl=ttl)
                 return result, False
             # pending: another caller is computing it; wait and try again.
             time.sleep(self._poll_interval)
 
     def _claim(self, key: str) -> dict:
+        ledger = cast("_ClaimLedger", self.ledger)
         if self._claim_takes_lease:
-            return self.ledger.claim(key, lease_seconds=self._lease_seconds)
-        return self.ledger.claim(key)
+            return ledger.claim(key, lease_seconds=self._lease_seconds)
+        return ledger.claim(key)
 
     def _extender(self) -> Callable[[str, str | None], bool] | None:
         """Return the backend's ``extend``, or ``None`` (logged once) when it has none."""
@@ -520,9 +535,9 @@ class Wallet:
                     async with self._akeep_claim(key, token):
                         result = await fn()
                 except BaseException:
-                    await asyncio.to_thread(self.ledger.release, key, token)
+                    await asyncio.to_thread(cast("_ClaimLedger", self.ledger).release, key, token)
                     raise
-                await asyncio.to_thread(self.ledger.submit, key, result, token=token, ttl=ttl)
+                await asyncio.to_thread(cast("_ClaimLedger", self.ledger).submit, key, result, token=token, ttl=ttl)
                 return result, False
             # pending: another caller is computing it; wait and try again.
             await asyncio.sleep(self._poll_interval)
@@ -617,10 +632,11 @@ class Wallet:
                     return result
 
             # lru_cache-style introspection and eviction, scoped to this namespace.
-            wrapper.cache_info = lambda: self.ledger.stats(namespace)
-            wrapper.cache_clear = lambda: self.ledger.clear(namespace)
-            wrapper.wallet = self
-            wrapper.namespace = namespace
+            introspectable: Any = wrapper
+            introspectable.cache_info = lambda: self.ledger.stats(namespace)
+            introspectable.cache_clear = lambda: self.ledger.clear(namespace)
+            introspectable.wallet = self
+            introspectable.namespace = namespace
             return wrapper
 
         return decorator

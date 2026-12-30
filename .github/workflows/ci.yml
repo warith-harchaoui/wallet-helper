@@ -51,6 +51,9 @@ jobs:
         run: ruff check .
       - name: Format check
         run: ruff format --check .
+      - name: Type check
+        # The pre-push gate runs mypy too: both judge the same thing.
+        run: python -m mypy wallet_helper
       - name: Run tests
         run: python -m pytest -q
       - name: The CLI responds

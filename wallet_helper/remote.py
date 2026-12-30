@@ -100,15 +100,22 @@ class RemoteLedger:
             logger.error(f"wallet-helper server error on {method} {path}: {exc}")
             raise
 
+    def _required(self, method: str, path: str, body: dict | None = None) -> dict:
+        """Like :meth:`_request`, for endpoints that must answer with a body."""
+        resp = self._request(method, path, body)
+        if resp is None:
+            raise RuntimeError(f"wallet-helper server answered 404 on {method} {path}")
+        return resp
+
     # --- Claim protocol (this is what Wallet uses for cross-process dedup) -----
 
     def claim(self, key: str, lease_seconds: float = 300.0) -> dict:
         """Get the cached result, or lease the right to compute it (see the server)."""
-        return self._request("POST", "/claim", {"key": key, "lease_seconds": lease_seconds})
+        return self._required("POST", "/claim", {"key": key, "lease_seconds": lease_seconds})
 
     def submit(self, key: str, result: Any, *, token: str | None = None, ttl: float | None = None) -> dict:
         """Store a leader's result on the server and release its own lease."""
-        return self._request("POST", "/submit", {"key": key, "result": result, "token": token, "ttl": ttl})
+        return self._required("POST", "/submit", {"key": key, "result": result, "token": token, "ttl": ttl})
 
     def release(self, key: str, token: str | None = None) -> None:
         """Drop a lease on the server so a waiter can take over (your own, if fenced)."""
@@ -162,7 +169,7 @@ class RemoteLedger:
         # would inject or truncate query parameters instead of being sent as
         # part of the namespace's value.
         path = "/stats" if namespace is None else f"/stats?{urllib.parse.urlencode({'namespace': namespace})}"
-        return self._request("GET", path)
+        return self._required("GET", path)
 
     def clear(self, namespace: str | None = None) -> None:
         """Delete results on the server, all of them or just one namespace."""

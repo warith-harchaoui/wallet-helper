@@ -49,7 +49,7 @@ mcp = [
     "fastmcp>=4.0; python_version >= '3.11'",
 ]
 # httpx powers FastAPI's TestClient, exercised by the api tests.
-dev = ["pytest>=8", "pytest-timeout>=2.3", "ruff>=0.6", "httpx>=0.27", "fastmcp>=3.4; python_version < '3.11'", "fastmcp>=4.0; python_version >= '3.11'"]
+dev = ["pytest>=8", "pytest-timeout>=2.3", "ruff>=0.6", "httpx>=0.27", "fastmcp>=3.4; python_version < '3.11'", "fastmcp>=4.0; python_version >= '3.11'", "mypy>=1.10"]
 
 [project.scripts]
 wallet-helper = "wallet_helper.cli:main"
@@ -67,6 +67,16 @@ include = ["wallet_helper*"]
 # tests/conftest.py's collect_ignore.
 addopts = "--doctest-modules"
 testpaths = ["tests", "wallet_helper"]
+
+[tool.mypy]
+# The pre-push gate and CI run `mypy wallet_helper` with this table. The target is
+# the floor of requires-python, so newer syntax in the library shows up here.
+python_version = "3.10"
+# One platform for every runner: without it, Windows CI reads fcntl as
+# missing and macOS reads msvcrt as missing, so no verdict holds on both.
+platform = "linux"
+ignore_missing_imports = true
+warn_unused_ignores = true
 
 [tool.ruff]
 line-length = 120

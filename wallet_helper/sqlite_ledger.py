@@ -368,7 +368,7 @@ class SqliteLedger:
         finally:
             conn.close()
 
-    def submit(self, key: str, result: Any, *, token: str | None = None, ttl: float | None = None) -> dict:
+    def submit(self, key: str, result: Any, *, token: str | None = None, ttl: float | None = None) -> dict | None:
         """Store a leader's result and release its own lease; return the record.
 
         The result is stored unconditionally (it is deterministic, so a late
