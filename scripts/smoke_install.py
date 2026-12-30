@@ -20,7 +20,7 @@ Warith HARCHAOUI, https://linkedin.com/in/warith-harchaoui
 
 from __future__ import annotations
 
-import tempfile
+import os_helper as osh
 
 
 def main() -> int:
@@ -31,7 +31,7 @@ def main() -> int:
     print(f"wallet-helper {wh.__version__} imported")
 
     # A private store so the smoke test never touches the user's real cache.
-    with tempfile.TemporaryDirectory() as tmp:
+    with osh.temporary_folder() as tmp:
         wallet = Wallet(Ledger(tmp))
         runs = {"n": 0}
 

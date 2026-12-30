@@ -16,8 +16,8 @@ Because it offers ``claim`` / ``submit`` / ``release``,
 :class:`~wallet_helper.guard.Wallet` routes through the server's lease, giving
 cross-process single-flight with no extra code.
 
-It uses only the Python standard library (``urllib``), so a client host needs
-nothing installed beyond wallet-helper itself. The HTTP call is isolated in
+It sends its requests through :func:`os_helper.http_request`, standard library
+underneath, so a client host needs nothing installed beyond wallet-helper itself. The HTTP call is isolated in
 :meth:`RemoteLedger._request`, which can be replaced with a custom transport
 (handy in tests).
 
@@ -28,13 +28,12 @@ Warith HARCHAOUI, https://linkedin.com/in/warith-harchaoui
 
 from __future__ import annotations
 
-import json
 import logging
-import urllib.error
 import urllib.parse
-import urllib.request
 from collections.abc import Callable
 from typing import Any
+
+import os_helper as osh
 
 logger = logging.getLogger(__name__)
 
@@ -54,7 +53,7 @@ class RemoteLedger:
         Per-request timeout in seconds. Defaults to 30.
     request : callable, optional
         A custom transport ``request(method, path, body) -> dict | None`` used
-        instead of the built-in ``urllib`` one. Mainly for tests, where it can
+        instead of the built-in one. Mainly for tests, where it can
         route to a FastAPI ``TestClient``.
     """
 
@@ -85,20 +84,24 @@ class RemoteLedger:
         dict or None
             The decoded JSON response, or ``None`` when the server answers 404
             (a normal "not stored yet" signal).
+
+        Raises
+        ------
+        OSError
+            When the server answers with another error status, or does not
+            answer at all.
         """
         if self._transport is not None:
             return self._transport(method, path, body)
-        data = json.dumps(body).encode("utf-8") if body is not None else None
-        headers = {"Content-Type": "application/json"} if data is not None else {}
-        req = urllib.request.Request(self.base_url + path, data=data, headers=headers, method=method)
-        try:
-            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
-                return json.load(resp)
-        except urllib.error.HTTPError as exc:
-            if exc.code == 404:
-                return None
-            logger.error(f"wallet-helper server error on {method} {path}: {exc}")
-            raise
+        # An error status comes back as an answer; only a missing answer
+        # (refused connection, timeout) raises OSError from here.
+        resp = osh.http_request(self.base_url + path, method=method, json=body, timeout=self.timeout)
+        if resp.status == 404:
+            return None
+        if not resp.ok:
+            logger.error(f"wallet-helper server error on {method} {path}: HTTP {resp.status}")
+            resp.raise_for_status()
+        return resp.json()
 
     def _required(self, method: str, path: str, body: dict | None = None) -> dict:
         """Like :meth:`_request`, for endpoints that must answer with a body."""

@@ -8,6 +8,8 @@ semantic versioning.
 
 ### Changed
 
+- **os-helper 5.0.0 is the new minimum, which freezes the ledger keys.** They are digests from `osh.hash_string` and `osh.hashfile`, whose engine changed in os-helper 5.0. Under the old floor, two installs could file one call under two keys. A store filled under os-helper 4.x on a machine with RIPEMD-160 is missed once, then rebuilt as calls come in.
+- **The JSON ledger's lock file now excludes other processes on Windows too.** It goes through `osh.file_lock`: `flock` on POSIX as before, `msvcrt` on Windows, where only threads used to take turns. `RemoteLedger` sends its requests through `osh.http_request`; an error status other than 404 raises `OSError`, the parent class of the `HTTPError` raised before.
 - **The package is mypy clean, gated by both the pre-push hook and CI.** The target is Python 3.10, the floor of `requires-python`. No computed amount or guard decision changes. The claim methods of a cross-process backend now have their own protocol in `guard.py`. `mypy>=1.10` joins the dev extra.
 
 ### Fixed

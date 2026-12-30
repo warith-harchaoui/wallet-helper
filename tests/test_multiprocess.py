@@ -26,7 +26,7 @@ import pytest
 # fresh interpreters that each re-import the stack under pytest is minutes-slow
 # and prone to stalling the runner, which is the original reason Windows sat
 # out the CI matrix. Skip only the heavy driver there; every other test
-# (including the in-process single-flight and the fcntl-less fallback) still
+# (including the in-process single-flight and the lock-file guard) still
 # runs on Windows, so the install procedure and the portable suite are fully
 # exercised on all three OSes. POSIX (Linux, macOS) keeps the real proof.
 pytestmark = pytest.mark.skipif(

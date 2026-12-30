@@ -30,11 +30,6 @@ from typing import Any, Protocol, runtime_checkable
 
 import os_helper as osh
 
-try:
-    import fcntl  # POSIX advisory file locks (macOS, Linux)
-except ImportError:  # pragma: no cover - Windows has no fcntl
-    fcntl = None  # type: ignore[assignment]
-
 # Default store location, outside any repo so cached results are not committed by
 # accident. Overridable per instance or through the environment variable.
 _DEFAULT_DIR = Path(os.environ.get("WALLET_HELPER_DIR", str(Path.home() / ".cache" / "wallet-helper")))
@@ -43,6 +38,10 @@ _DEFAULT_DIR = Path(os.environ.get("WALLET_HELPER_DIR", str(Path.home() / ".cach
 # threads in the same process never interleave a read-modify-write of an entry.
 _DIR_LOCKS: dict[str, threading.Lock] = {}
 _DIR_LOCKS_GUARD = threading.Lock()
+
+# How long one attempt on the cross-process lock file polls before trying
+# again; the loop in _entry_lock makes the wait itself unbounded.
+_LOCK_ATTEMPT_S = 60.0
 
 
 #: Where a store keeps its lifetime tallies. Deliberately NOT a ``.json`` file:
@@ -76,25 +75,21 @@ def _entry_lock(directory: Path) -> Iterator[None]:
     """Serialize read-modify-write on a store directory, within and across processes.
 
     Holds a per-directory :class:`threading.Lock` (so threads in this process
-    take turns) and, where available, an exclusive advisory lock on a small lock
-    file (so separate processes take turns too). On platforms without ``fcntl``
-    the cross-process guard is skipped and only the in-process lock applies.
+    take turns) and an exclusive lock on a small lock file (so separate
+    processes take turns too), through :func:`os_helper.file_lock`: ``flock``
+    on POSIX, the same lock older releases took, and ``msvcrt`` on Windows.
+    The wait has no limit, as before: an attempt that times out starts again.
     """
     key = str(directory)
     with _DIR_LOCKS_GUARD:
         lock = _DIR_LOCKS.setdefault(key, threading.Lock())
     with lock:
-        if fcntl is None:
-            yield  # Windows: in-process lock only (documented on register_hit)
-            return
-        directory.mkdir(parents=True, exist_ok=True)
-        handle = open(directory / ".wallet-helper.lock", "a+")
-        try:
-            fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
-            yield
-        finally:
-            fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
-            handle.close()
+        lock_path = str(directory / ".wallet-helper.lock")
+        while True:
+            with osh.file_lock(lock_path, wait_s=_LOCK_ATTEMPT_S) as held:
+                if held:
+                    yield
+                    return
 
 
 @runtime_checkable
@@ -590,9 +585,7 @@ class Ledger:
 
         The read-modify-write runs under a lock so concurrent hits do not lose a
         count: threads in this process take turns, and separate processes take
-        turns too where advisory file locks are available (POSIX). On Windows the
-        cross-process count is best-effort; use :class:`SqliteLedger` for an exact
-        count under heavy multi-process concurrency.
+        turns too, through a lock file (POSIX and Windows).
         """
         with _entry_lock(self.dir):
             record = self.get_record(key)
