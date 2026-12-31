@@ -6,6 +6,8 @@ semantic versioning.
 
 ## [Unreleased]
 
+## [1.7.0] - 2026-12-31
+
 ### Changed
 
 - **os-helper 5.0.0 is the new minimum, which freezes the ledger keys.** They are digests from `osh.hash_string` and `osh.hashfile`, whose engine changed in os-helper 5.0. Under the old floor, two installs could file one call under two keys. A store filled under os-helper 4.x on a machine with RIPEMD-160 is missed once, then rebuilt as calls come in.
